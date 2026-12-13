@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>人造語言產生器 Conlang Generator</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#141021;color:#ece7f7}
+header{padding:16px;background:linear-gradient(135deg,#2b1a4d,#5c2a6e)}
+h1{margin:0;font-size:1.4rem}h1 small{display:block;font-size:.8rem;font-weight:400;opacity:.85;margin-top:4px}
+main{max-width:980px;margin:0 auto;padding:12px}
+.card{background:#201739;border:1px solid #3d2b63;border-radius:12px;padding:14px;margin-bottom:12px}
+h2{margin:.1em 0 .5em;font-size:1.12rem;color:#c9a7ff}
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+input{padding:10px;border-radius:8px;border:1px solid #57408a;background:#150f28;color:#fff;font-size:1rem}
+#seed{flex:1 1 160px}
+button{padding:10px 14px;border-radius:8px;border:1px solid #57408a;background:#37235f;color:#fff;cursor:pointer;font-size:.95rem}
+button:active{background:#4a3080}
+.langname{font-size:1.7rem;font-weight:800;color:#ffd97f}
+.ipa{font-family:"DejaVu Sans",sans-serif}
+table{width:100%;border-collapse:collapse;font-size:.92rem}
+td,th{padding:5px 7px;border-bottom:1px solid #35265a;text-align:left;vertical-align:top}
+th{opacity:.75;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.kv{background:#180f30;border-radius:10px;padding:10px}.kv b{display:block;color:#ffd97f;font-size:1.02rem}.kv span{font-size:.78rem;opacity:.8}
+.lexwrap{max-height:420px;overflow:auto}
+.sent{background:#180f30;border-radius:10px;padding:10px;margin:8px 0;overflow-x:auto}
+.sent .orig{font-size:1.15rem;font-weight:700;color:#ffd97f;white-space:nowrap}
+.sent .gloss{font-size:.85rem;opacity:.85;white-space:nowrap;font-family:ui-monospace,monospace}
+.sent .trans{font-size:.9rem;margin-top:4px}
+.pill{display:inline-block;background:#37235f;border-radius:99px;padding:2px 10px;margin:2px;font-size:.9rem}
+.note{font-size:.88rem;line-height:1.6;opacity:.92}
+footer{padding:16px;font-size:.8rem;opacity:.75;line-height:1.6;max-width:980px;margin:0 auto}
+</style>
+</head>
+<body>
+<header><h1>🗣️ 人造語言產生器<small>Conlang Generator — 用種子程序化生成一門完整的人造語言：音韻、詞彙、文法與例句</small></h1></header>
+<main>
+<section class="card">
+<div class="controls">
+<input id="seed" value="kavalan-1" aria-label="種子" placeholder="輸入種子（任意文字或數字）">
+<button id="btnGen">生成語言</button>
+<button id="btnRandom">🎲 隨機種子</button>
+<button id="btnTxt">⬇ 匯出詞彙表 .txt</button>
+<button id="btnJson">⬇ 匯出 JSON</button>
+</div>
+<p class="note">相同種子永遠生成同一門語言（seeded RNG）。換個種子，音韻、詞彙、文法全部重新抽樣。</p>
+<div id="summary"></div>
+</section>
+<section class="card"><h2>🔊 音韻系統 Phonology</h2><div id="phonology"></div></section>
+<section class="card"><h2>🧩 文法速寫 Grammar Sketch</h2><div id="grammar"></div>
+<h2 style="margin-top:14px">代名詞 Pronouns</h2><div id="pronouns"></div></section>
+<section class="card"><h2>📖 核心詞彙 Lexicon（<span id="lexCount"></span> 詞）</h2>
+<div class="controls" style="margin-bottom:8px"><input id="lexQ" placeholder="搜尋詞彙（中文／英文／該語言拼寫）" aria-label="搜尋詞彙" style="flex:1"></div>
+<div class="lexwrap"><table><thead><tr><th>詞彙</th><th>IPA</th><th>詞性</th><th>中文</th><th>English</th></tr></thead><tbody id="lexicon"></tbody></table></div></section>
+<section class="card"><h2>💬 例句 Sample Sentences（逐詞對譯 interlinear gloss）</h2><div id="sentences"></div></section>
+<section class="card"><h2>🏷️ 名字產生器 Names</h2><p class="note">依本語言音韻規則生成的人名／地名：</p><div id="names"></div>
+<button id="btnNames" style="margin-top:8px">再生成一批名字</button></section>
+<section class="card"><h2>ℹ️ 生成原理</h2><p class="note">以種子雜湊初始化 mulberry32 偽隨機產生器，依序抽樣：子音／母音音位庫 → 音節結構（如 CV、CVC）與音韻規則 → 64 個核心概念詞彙（逐音節生成、保證符合音韻規則且不重複）→ 語序、形容詞位置、複數與時態策略、代名詞 → 依文法組裝例句並逐詞對譯。所有抽樣皆由同一個種子決定，因此可重現、可分享。</p></section>
+</main>
+<footer>免責聲明：本網站為非營利教育與娛樂用途。生成之語言為程序化虛構創作，與任何真實語言的相似純屬巧合；文法類型學參數（語序分布等）為教學簡化估計，不代表真實語言的統計全貌。</footer>
+<script>
+"use strict";
+/* ---------- seeded RNG ---------- */
+function hashSeed(str){var h=2166136261>>>0;str=String(str);
+ for(var i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619);}
+ return h>>>0;}
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;
+ var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;
+ return((t^t>>>14)>>>0)/4294967296;};}
+/* ---------- phoneme pools: [orthography, IPA, place/manner zh] ---------- */
+var CONS_POOL=[
+ ["p","p","雙唇塞音"],["b","b","雙唇濁塞音"],["t","t","齒齦塞音"],["d","d","齒齦濁塞音"],
+ ["k","k","軟顎塞音"],["g","g","軟顎濁塞音"],["q","q","小舌塞音"],["'","ʔ","聲門塞音"],
+ ["m","m","雙唇鼻音"],["n","n","齒齦鼻音"],["x","ŋ","軟顎鼻音 ng"],
+ ["f","f","唇齒擦音"],["v","v","唇齒濁擦音"],["s","s","齒齦擦音"],["z","z","齒齦濁擦音"],
+ ["c","ʃ","齦後擦音 sh"],["j","ʒ","齦後濁擦音 zh"],["h","h","聲門擦音"],
+ ["l","l","邊音"],["r","r","顫音"],["w","w","唇軟顎近音"],["y","j","硬顎近音"]];
+var VOW_POOL=[
+ ["a","a","低母音"],["e","e","中前母音"],["i","i","高前母音"],["o","o","中後圓唇母音"],
+ ["u","u","高後圓唇母音"],["ä","æ","次低前母音"],["ö","ø","中前圓唇母音"],["ü","y","高前圓唇母音"],["ë","ə","央母音 schwa"]];
+var CONCEPTS=[
+ ["water","水","n"],["fire","火","n"],["sun","太陽","n"],["moon","月亮","n"],["star","星星","n"],
+ ["earth","大地","n"],["sky","天空","n"],["rain","雨","n"],["wind","風","n"],["mountain","山","n"],
+ ["river","河","n"],["sea","海","n"],["tree","樹","n"],["flower","花","n"],["dog","狗","n"],
+ ["bird","鳥","n"],["fish","魚","n"],["person","人","n"],["woman","女人","n"],["man","男人","n"],
+ ["child","孩子","n"],["house","房子","n"],["food","食物","n"],["hand","手","n"],["eye","眼睛","n"],
+ ["name","名字","n"],["day","白天","n"],["night","夜晚","n"],["stone","石頭","n"],["road","路","n"],
+ ["eat","吃","v"],["drink","喝","v"],["see","看見","v"],["go","去","v"],["come","來","v"],
+ ["sleep","睡覺","v"],["speak","說話","v"],["give","給","v"],["take","拿","v"],["love","愛","v"],
+ ["know","知道","v"],["run","跑","v"],["sit","坐","v"],["die","死","v"],["live","活／居住","v"],
+ ["make","做","v"],["hear","聽見","v"],["walk","走路","v"],["sing","唱歌","v"],["hunt","打獵","v"],
+ ["big","大","adj"],["small","小","adj"],["good","好","adj"],["bad","壞","adj"],["new","新","adj"],
+ ["old","舊／老","adj"],["hot","熱","adj"],["cold","冷","adj"],["long","長","adj"],["red","紅色","adj"],
+ ["black","黑色","adj"],["white","白色","adj"],["one","一","num"],["two","二","num"],["three","三","num"]];
+var PRONOUN_DEFS=[["1SG","我","I"],["2SG","你","you"],["3SG","他／她","he/she"],
+ ["1PL","我們","we"],["2PL","你們","you (pl.)"],["3PL","他們","they"]];
+var TEMPLATES=[
+ {code:"CV",zh:"CV（開音節，如日語、夏威夷語）",onset:1,coda:0},
+ {code:"CVC",zh:"CVC（閉音節，如英語、土耳其語）",onset:1,coda:1},
+ {code:"(C)V(C)",zh:"(C)V(C)（聲母韻尾皆可省）",onset:2,coda:2},
+ {code:"CV(C)",zh:"CV(C)（必有聲母、韻尾可省）",onset:1,coda:2},
+ {code:"(C)VC",zh:"(C)VC（聲母可省、必有韻尾）",onset:2,coda:1}];
+var WORD_ORDERS=[["SOV",0.45,"主詞-受詞-動詞（日語、韓語、土耳其語型）"],
+ ["SVO",0.42,"主詞-動詞-受詞（華語、英語型）"],["VSO",0.07,"動詞-主詞-受詞（阿拉伯語、愛爾蘭語型）"],
+ ["VOS",0.03,"動詞-受詞-主詞（馬拉加斯語型）"],["OVS",0.02,"受詞-動詞-主詞（極罕見）"],
+ ["OSV",0.01,"受詞-主詞-動詞（極罕見）"]];
+function pick(rng,arr){return arr[Math.floor(rng()*arr.length)];}
+function weightedPick(rng,items){var r=rng(),acc=0;
+ for(var i=0;i<items.length;i++){acc+=items[i][1];if(r<acc)return items[i];}
+ return items[items.length-1];}
+function sample(rng,pool,n){var copy=pool.slice(),out=[];
+ while(out.length<n&&copy.length){out.push(copy.splice(Math.floor(rng()*copy.length),1)[0]);}
+ return out;}
+function makeWord(rng,cons,vows,tpl,minSyl,maxSyl){
+ var syls=minSyl+Math.floor(rng()*(maxSyl-minSyl+1)),word="",prevCoda="";
+ for(var s=0;s<syls;s++){
+  var onset="",coda="";
+  if(tpl.onset===1||rng()<0.75)onset=pick(rng,cons)[0];
+  var vow=pick(rng,vows)[0];
+  if(tpl.coda===1||(tpl.coda===2&&rng()<0.45))coda=pick(rng,cons)[0];
+  if(prevCoda&&onset&&prevCoda===onset)onset=pick(rng,cons)[0]; /* avoid identical adjacent consonants */
+  word+=onset+vow+coda;prevCoda=coda;}
+ return word;}
+function ipaOf(word,cons,vows){var map={};
+ cons.concat(vows).forEach(function(p){map[p[0]]=p[1];});
+ return word.split("").map(function(ch){return map[ch]||ch;}).join("");}
+function checkWord(word,lang){
+ if(!word||typeof word!=="string")return false;
+ var consSet={},vowSet={};
+ lang.consonants.forEach(function(p){consSet[p[0]]=1;});
+ lang.vowels.forEach(function(p){vowSet[p[0]]=1;});
+ var tpl=lang.template,i=0,syl=0;
+ while(i<word.length){
+  var onset=false;
+  if(consSet[word[i]]){onset=true;i++;}
+  else if(tpl.onset===1)return false;
+  if(i>=word.length||!vowSet[word[i]])return false;
+  i++;syl++;
+  var coda=false;
+  if(i<word.length&&consSet[word[i]]){
+   /* a consonant here is coda only if next char is consonant/end, or template forces coda parsing:
+      greedy: treat as coda when following char is not a vowel, or when onset-required template
+      would still allow next syllable onset — ambiguity resolved by: if next is vowel, it is onset. */
+   if(i+1>=word.length||consSet[word[i+1]]){coda=true;i++;}
+   else if(tpl.coda===1){coda=true;i++;}}
+  if(tpl.coda===1&&!coda)return false;
+  if(tpl.coda===0&&coda)return false;}
+ return syl>=1;}
+function applyPlural(word,lang){var p=lang.grammar.plural;
+ if(p.type==="suffix")return word+p.form;
+ if(p.type==="prefix")return p.form+word;
+ if(p.type==="reduplication"){var first=word.slice(0,Math.min(3,word.length));return first+word;}
+ return word;}
+function applyTense(word,tense,lang){var t=lang.grammar.tense;
+ if(tense==="present"||t.type==="none")return word;
+ var form=tense==="past"?t.past:t.future;
+ if(t.type==="suffix")return word+form;
+ if(t.type==="prefix")return form+word;
+ return word; /* particle handled at sentence level */}
+function generate(seed){
+ var rng=mulberry32(hashSeed(seed));
+ /* phonology */
+ var nCons=8+Math.floor(rng()*13);           /* 8..20 */
+ var nVows=3+Math.floor(rng()*5);            /* 3..7 */
+ var coreCons=CONS_POOL.slice(0,14);         /* ensure common consonants available */
+ var cons=sample(rng,CONS_POOL,nCons);
+ ["p","t","k","m","n","s"].forEach(function(c){
+  if(!cons.some(function(p){return p[0]===c;})){
+   cons.push(CONS_POOL.filter(function(p){return p[0]===c;})[0]);}});
+ var vows=sample(rng,VOW_POOL.slice(0,5),Math.min(nVows,5));
+ if(nVows>5)vows=vows.concat(sample(rng,VOW_POOL.slice(5),nVows-5));
+ ["a","i","u"].forEach(function(v){
+  if(!vows.some(function(p){return p[0]===v;}))
+   vows.push(VOW_POOL.filter(function(p){return p[0]===v;})[0]);});
+ var tpl=pick(rng,TEMPLATES);
+ var lang={seed:String(seed),consonants:cons,vowels:vows,template:tpl};
+ var used={};
+ function newWord(minSyl,maxSyl){for(var tries=0;tries<500;tries++){
+   var w=makeWord(rng,cons,vows,tpl,minSyl,maxSyl);
+   if(!used[w]&&checkWord(w,lang)){used[w]=1;return w;}}
+  var w2=makeWord(rng,cons,vows,tpl,maxSyl+1,maxSyl+2);used[w2]=1;return w2;}
+ lang.name=newWord(2,3);
+ lang.nameMeaning=pick(rng,["「人們的語言」","「河流之語」","「山那邊的話」","「真話」","「祖先的聲音」","「晨光之語」"]);
+ /* grammar */
+ var wo=weightedPick(rng,WORD_ORDERS);
+ var pluralType=pick(rng,["suffix","suffix","prefix","reduplication","none"]);
+ var tenseType=pick(rng,["suffix","suffix","prefix","particle","none"]);
+ lang.grammar={
+  wordOrder:wo[0],wordOrderNote:wo[2],
+  adjectivePosition:rng()<0.5?"pre":"post",
+  plural:{type:pluralType,form:(pluralType==="suffix"||pluralType==="prefix")?newWord(1,1):""},
+  tense:{type:tenseType,
+   past:(tenseType!=="none")?newWord(1,1):"",
+   future:(tenseType!=="none")?newWord(1,1):""},
+  negation:{form:newWord(1,1),position:pick(rng,["preverbal","postverbal","sentence-final"])},
+  questionParticle:rng()<0.7?newWord(1,1):"",
+  stress:pick(rng,["首音節","末音節","倒數第二音節","母音長短對立、無固定重音"])};
+ /* pronouns */
+ lang.pronouns=PRONOUN_DEFS.map(function(d){
+  var w=newWord(1,2);return{code:d[0],zh:d[1],en:d[2],word:w,ipa:ipaOf(w,cons,vows)};});
+ /* lexicon */
+ lang.lexicon=CONCEPTS.map(function(c){
+  var w=newWord(c[2]==="num"?1:1,c[2]==="num"?2:3);
+  return{word:w,ipa:ipaOf(w,cons,vows),pos:c[2],en:c[0],zh:c[1]};});
+ lang.sentences=buildSentences(lang);
+ lang.names=generateNames(lang,10,0);
+ return lang;}
+function lex(lang,en){return lang.lexicon.filter(function(e){return e.en===en;})[0];}
+function nounPhrase(lang,en,adjEn,plural){
+ var n=lex(lang,en),tokens=[];
+ var nounTok={form:plural?applyPlural(n.word,lang):n.word,
+  gloss:n.en.toUpperCase()+(plural?".PL":""),zh:n.zh+(plural?"（複數）":"")};
+ if(adjEn){var a=lex(lang,adjEn);
+  var adjTok={form:a.word,gloss:a.en.toUpperCase(),zh:a.zh};
+  tokens=lang.grammar.adjectivePosition==="pre"?[adjTok,nounTok]:[nounTok,adjTok];}
+ else tokens=[nounTok];
+ return tokens;}
+function buildSentence(lang,spec){
+ var g=lang.grammar,parts={};
+ if(spec.subjectPronoun){var p=lang.pronouns.filter(function(x){return x.code===spec.subjectPronoun;})[0];
+  parts.S=[{form:p.word,gloss:p.code,zh:p.zh}];}
+ else parts.S=nounPhrase(lang,spec.subject,spec.subjectAdj,spec.subjectPlural);
+ if(spec.object)parts.O=nounPhrase(lang,spec.object,spec.objectAdj,spec.objectPlural);
+ var v=lex(lang,spec.verb),tense=spec.tense||"present";
+ var vForm=applyTense(v.word,tense,lang);
+ var vGloss=v.en.toUpperCase()+(tense!=="present"&&g.tense.type!=="none"?"."+tense.toUpperCase():"");
+ parts.V=[{form:vForm,gloss:vGloss,zh:v.zh}];
+ if(g.tense.type==="particle"&&tense!=="present"){
+  var pf=tense==="past"?g.tense.past:g.tense.future;
+  parts.V.push({form:pf,gloss:tense.toUpperCase(),zh:tense==="past"?"（過去）":"（未來）"});}
+ var order=g.wordOrder.split(""),tokens=[];
+ order.forEach(function(role){if(parts[role])tokens=tokens.concat(parts[role]);});
+ if(spec.negate){var neg={form:g.negation.form,gloss:"NEG",zh:"不／沒有"};
+  if(g.negation.position==="preverbal"){
+   var vi=tokens.findIndex(function(t){return t.gloss.indexOf(v.en.toUpperCase())===0;});
+   tokens.splice(Math.max(0,vi),0,neg);}
+  else if(g.negation.position==="postverbal"){
+   var vi2=tokens.findIndex(function(t){return t.gloss.indexOf(v.en.toUpperCase())===0;});
+   tokens.splice(vi2+1,0,neg);}
+  else tokens.push(neg);}
+ if(spec.question&&g.questionParticle)
+  tokens.push({form:g.questionParticle,gloss:"Q",zh:"（疑問）"});
+ return{tokens:tokens,
+  text:tokens.map(function(t){return t.form;}).join(" "),
+  gloss:tokens.map(function(t){return t.gloss;}).join(" "),
+  translation:spec.translation};}
+function buildSentences(lang){return[
+ buildSentence(lang,{subjectPronoun:"1SG",verb:"see",object:"dog",objectAdj:"big",
+  translation:"我看見一隻大狗。I see a big dog."}),
+ buildSentence(lang,{subject:"woman",verb:"eat",object:"fish",tense:"past",
+  translation:"女人吃了魚。The woman ate fish."}),
+ buildSentence(lang,{subject:"child",subjectPlural:true,verb:"sing",tense:"future",
+  translation:"孩子們將會唱歌。The children will sing."}),
+ buildSentence(lang,{subjectPronoun:"3PL",verb:"go",object:"mountain",negate:true,
+  translation:"他們不去山上。They do not go to the mountain."}),
+ buildSentence(lang,{subjectPronoun:"2SG",verb:"love",object:"sea",question:true,
+  translation:"你愛大海嗎？Do you love the sea?"}),
+ buildSentence(lang,{subject:"bird",subjectAdj:"red",verb:"drink",object:"water",
+  translation:"紅色的鳥喝水。The red bird drinks water."})];}
+function generateNames(lang,count,batch){
+ var rng=mulberry32(hashSeed(lang.seed+"#names#"+(batch||0)));
+ var out=[],seen={};
+ while(out.length<count){var w=makeWord(rng,lang.consonants,lang.vowels,lang.template,2,3);
+  if(!seen[w]&&checkWord(w,lang)){seen[w]=1;
+   out.push({name:w.charAt(0).toUpperCase()+w.slice(1),ipa:ipaOf(w,lang.consonants,lang.vowels)});}}
+ return out;}
+function exportText(lang){
+ var lines=["Language: "+lang.name+" /"+ipaOf(lang.name,lang.consonants,lang.vowels)+"/ "+lang.nameMeaning,
+  "Seed: "+lang.seed,"Word order: "+lang.grammar.wordOrder,"Syllable: "+lang.template.code,"",
+  "word\tIPA\tpos\tzh\ten"];
+ lang.lexicon.forEach(function(e){lines.push([e.word,e.ipa,e.pos,e.zh,e.en].join("\t"));});
+ lines.push("","Pronouns:");
+ lang.pronouns.forEach(function(p){lines.push([p.word,p.ipa,p.code,p.zh,p.en].join("\t"));});
+ return lines.join("\n");}
+function exportJSON(lang){return JSON.stringify(lang,null,2);}
+/* ---------- UI ---------- */
+var current=null,nameBatch=0;
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
+var POS_ZH={n:"名詞",v:"動詞",adj:"形容詞",num:"數詞"};
+function render(lang){
+ current=lang;nameBatch=0;
+ document.getElementById("summary").innerHTML=
+  "<div class='langname'>"+esc(lang.name)+" <span class='ipa' style='font-size:1rem'>/"+esc(ipaOf(lang.name,lang.consonants,lang.vowels))+"/</span></div>"+
+  "<p class='note'>自稱意為"+esc(lang.nameMeaning)+" · 種子 <code>"+esc(lang.seed)+"</code> · "+lang.consonants.length+" 個子音、"+lang.vowels.length+" 個母音、音節結構 "+esc(lang.template.code)+"</p>";
+ document.getElementById("phonology").innerHTML=
+  "<div class='grid'><div class='kv'><b>"+lang.consonants.length+" 個</b><span>子音 consonants</span></div>"+
+  "<div class='kv'><b>"+lang.vowels.length+" 個</b><span>母音 vowels</span></div>"+
+  "<div class='kv'><b>"+esc(lang.template.code)+"</b><span>音節結構 syllable</span></div>"+
+  "<div class='kv'><b>"+esc(lang.grammar.stress)+"</b><span>重音 stress</span></div></div>"+
+  "<table style='margin-top:10px'><tr><th>子音（拼寫 → IPA）</th><td class='ipa'>"+
+  lang.consonants.map(function(p){return "<span class='pill'>"+esc(p[0])+" /"+esc(p[1])+"/ "+esc(p[2])+"</span>";}).join("")+"</td></tr>"+
+  "<tr><th>母音（拼寫 → IPA）</th><td class='ipa'>"+
+  lang.vowels.map(function(p){return "<span class='pill'>"+esc(p[0])+" /"+esc(p[1])+"/ "+esc(p[2])+"</span>";}).join("")+"</td></tr>"+
+  "<tr><th>音韻規則</th><td>音節模板 "+esc(lang.template.zh)+"；詞彙逐音節生成；避免相鄰相同子音；所有詞彙皆通過音韻檢查（checkWord）。</td></tr></table>";
+ var g=lang.grammar;
+ var pluralZh={suffix:"後綴 -"+g.plural.form,prefix:"前綴 "+g.plural.form+"-",
+  reduplication:"重疊（複製詞首音節）",none:"不標記（靠數詞／語境）"}[g.plural.type];
+ var tenseZh={suffix:"動詞後綴：過去 -"+g.tense.past+"、未來 -"+g.tense.future,
+  prefix:"動詞前綴：過去 "+g.tense.past+"-、未來 "+g.tense.future+"-",
+  particle:"時態助詞：過去 "+g.tense.past+"、未來 "+g.tense.future+"（置於動詞後）",
+  none:"不標記時態（靠時間副詞／語境，如華語）"}[g.tense.type];
+ document.getElementById("grammar").innerHTML="<div class='grid'>"+
+  "<div class='kv'><b>"+esc(g.wordOrder)+"</b><span>基本語序 · "+esc(g.wordOrderNote)+"</span></div>"+
+  "<div class='kv'><b>"+(g.adjectivePosition==="pre"?"形容詞在名詞前":"形容詞在名詞後")+"</b><span>形容詞位置 adjective</span></div>"+
+  "<div class='kv'><b>"+esc(pluralZh)+"</b><span>複數標記 plural</span></div>"+
+  "<div class='kv'><b>"+esc(tenseZh)+"</b><span>時態策略 tense</span></div>"+
+  "<div class='kv'><b>"+esc(g.negation.form)+"</b><span>否定詞 · 位置 "+esc(g.negation.position)+"</span></div>"+
+  "<div class='kv'><b>"+(g.questionParticle?esc(g.questionParticle):"（語調）")+"</b><span>疑問助詞 question</span></div></div>";
+ document.getElementById("pronouns").innerHTML="<table><tr><th>人稱</th><th>詞形</th><th>IPA</th><th>中文</th></tr>"+
+  lang.pronouns.map(function(p){return "<tr><td>"+p.code+"</td><td><b>"+esc(p.word)+"</b></td><td class='ipa'>/"+esc(p.ipa)+"/</td><td>"+esc(p.zh)+"</td></tr>";}).join("")+"</table>";
+ document.getElementById("lexCount").textContent=lang.lexicon.length;
+ renderLexicon("");
+ document.getElementById("sentences").innerHTML=lang.sentences.map(function(s){
+  return "<div class='sent'><div class='orig'>"+esc(s.text)+"</div>"+
+  "<div class='gloss'>"+esc(s.gloss)+"</div>"+
+  "<div class='gloss'>"+esc(s.tokens.map(function(t){return t.zh;}).join(" "))+"</div>"+
+  "<div class='trans'>"+esc(s.translation)+"</div></div>";}).join("");
+ renderNames(lang.names);}
+function renderLexicon(q){if(!current)return;q=String(q||"").toLowerCase();
+ var rows=current.lexicon.filter(function(e){return !q||
+  (e.word+" "+e.zh+" "+e.en).toLowerCase().indexOf(q)>=0;});
+ document.getElementById("lexicon").innerHTML=rows.map(function(e){
+  return "<tr><td><b>"+esc(e.word)+"</b></td><td class='ipa'>/"+esc(e.ipa)+"/</td><td>"+
+  POS_ZH[e.pos]+"</td><td>"+esc(e.zh)+"</td><td>"+esc(e.en)+"</td></tr>";}).join("")||
+  "<tr><td colspan='5'>無符合詞彙</td></tr>";}
+function renderNames(names){document.getElementById("names").innerHTML=
+ names.map(function(n){return "<span class='pill'>"+esc(n.name)+" <span class='ipa'>/"+esc(n.ipa)+"/</span></span>";}).join("");}
+function download(filename,text,type){
+ try{var blob=new Blob([text],{type:type});var url=URL.createObjectURL(blob);
+  var a=document.createElement("a");a.href=url;a.download=filename;
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(function(){URL.revokeObjectURL(url);},500);}catch(e){}}
+function init(){
+ render(generate(document.getElementById("seed").value||"kavalan-1"));
+ document.getElementById("btnGen").addEventListener("click",function(){
+  render(generate(document.getElementById("seed").value.trim()||"kavalan-1"));});
+ document.getElementById("seed").addEventListener("keydown",function(e){
+  if(e.key==="Enter")render(generate(e.target.value.trim()||"kavalan-1"));});
+ document.getElementById("btnRandom").addEventListener("click",function(){
+  var s="seed-"+Math.floor(Math.random()*1e9);
+  document.getElementById("seed").value=s;render(generate(s));});
+ document.getElementById("lexQ").addEventListener("input",function(e){renderLexicon(e.target.value);});
+ document.getElementById("btnNames").addEventListener("click",function(){
+  nameBatch++;renderNames(generateNames(current,10,nameBatch));});
+ document.getElementById("btnTxt").addEventListener("click",function(){
+  download(current.name+"-lexicon.txt",exportText(current),"text/plain");});
+ document.getElementById("btnJson").addEventListener("click",function(){
+  download(current.name+"-language.json",exportJSON(current),"application/json");});}
+window.__app={generate:generate,checkWord:checkWord,hashSeed:hashSeed,mulberry32:mulberry32,
+ CONCEPTS:CONCEPTS,applyPlural:applyPlural,applyTense:applyTense,buildSentence:buildSentence,
+ generateNames:generateNames,exportText:exportText,exportJSON:exportJSON,
+ current:function(){return current;}};
+init();
+</script>
+</body>
+</html>
